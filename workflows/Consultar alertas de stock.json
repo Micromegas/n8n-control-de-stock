@@ -1,0 +1,133 @@
+{
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        -1024,
+        -64
+      ],
+      "id": "8ccbce53-8f98-4409-bf1b-8d7cf28cdcf4",
+      "name": "When clicking ‘Execute workflow’"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n    sku,\n    name,\n    category,\n    unit,\n    current_quantity,\n    minimum_stock,\n    stock_status\nFROM stock_alerts\nORDER BY category, name;",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        -800,
+        -64
+      ],
+      "id": "b78789b8-6962-4dd2-8a61-d2713de9e96e",
+      "name": "Execute a SQL query",
+      "credentials": {
+        "postgres": {
+          "id": "fGg6nva36zfPvKn7",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const productos = $input.all().map(item => item.json);\n\nconst detalle = productos.map(p =>\n  `• ${p.name} (${p.sku}): ${p.current_quantity} ${p.unit} — mínimo: ${p.minimum_stock} ${p.unit}`\n);\n\nconst mensaje = productos.length\n  ? `⚠️ Productos para reponer: ${productos.length}\\n\\n${detalle.join(\"\\n\")}`\n  : \"No hay productos para reponer.\";\n\nreturn [{\n  json: {\n    cantidad_alertas: productos.length,\n    mensaje\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -576,
+        -64
+      ],
+      "id": "2e61fdf5-d3b5-4a47-8e3f-368d90f31208",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {}
+          ]
+        }
+      },
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.4,
+      "position": [
+        -1024,
+        160
+      ],
+      "id": "610ab17e-fcc8-4b32-8501-96e3dfb055c0",
+      "name": "Schedule Trigger"
+    },
+    {
+      "parameters": {
+        "text": "={{ $json.mensaje }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        -352,
+        -64
+      ],
+      "id": "ca9c8cf4-604b-4c43-9735-32180f245d2a",
+      "name": "Send a text message",
+      "webhookId": "a06f36f7-7c8c-4715-93a3-f79c9a7187eb",
+      "credentials": {}
+    }
+  ],
+  "connections": {
+    "When clicking ‘Execute workflow’": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Schedule Trigger": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "5ad6356853935a6a9980c0d8e5f5076781ba93ca43fb6951beadfa18ec64f871"
+  }
+}

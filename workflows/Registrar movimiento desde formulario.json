@@ -1,0 +1,224 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "formTitle": "Registrar movimiento de stock",
+        "formDescription": "Cargá una entrada o salida. Verificá el SKU y la cantidad antes de enviar.",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "SKU",
+              "fieldName": "sku",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Tipo de movimiento",
+              "fieldType": "dropdown",
+              "fieldName": "movement_type",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "entrada"
+                  },
+                  {
+                    "option": "salida"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Cantidad",
+              "fieldType": "number",
+              "fieldName": "quantity",
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Costo unitario (opcional)",
+              "fieldType": "number",
+              "fieldName": "unit_cost"
+            },
+            {
+              "fieldLabel": "Referencia (opcional)",
+              "fieldName": "reference"
+            },
+            {
+              "fieldLabel": "Notas (opcional)",
+              "fieldType": "textarea",
+              "fieldName": "notes"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.formTrigger",
+      "typeVersion": 2.6,
+      "position": [
+        -352,
+        0
+      ],
+      "id": "71a0f349-e132-4038-8be0-f64469982a9c",
+      "name": "On form submission",
+      "webhookId": "217fe0a6-4fea-4d14-946b-4a087b85eb56"
+    },
+    {
+      "parameters": {
+        "jsCode": "const entrada = $input.first().json;\n\nconst sku = String(entrada.sku ?? '').trim().toUpperCase();\nconst tipo = String(entrada.movement_type ?? '').trim().toLowerCase();\nconst cantidad = Number(entrada.quantity);\nconst costoRaw = entrada.unit_cost;\nconst costo = costoRaw === undefined || costoRaw === null || costoRaw === '' ? null : Number(costoRaw);\n\nif (!sku) throw new Error('El SKU es obligatorio.');\nif (!['entrada', 'salida'].includes(tipo)) throw new Error('El tipo debe ser entrada o salida.');\nif (!Number.isInteger(cantidad) || cantidad <= 0) throw new Error('La cantidad debe ser un entero mayor que cero.');\nif (costo !== null && (!Number.isFinite(costo) || costo < 0)) throw new Error('El costo unitario debe ser cero o un número positivo.');\n\nreturn [{ json: { sku, movement_type: tipo, quantity: cantidad, unit_cost: costo, reference: String(entrada.reference ?? '').trim(), notes: String(entrada.notes ?? '').trim() } }];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -144,
+        0
+      ],
+      "id": "f844a316-1104-4622-a81b-85a111438fd6",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH producto AS MATERIALIZED (\n  SELECT product_id, sku, name, minimum_stock\n  FROM products\n  WHERE sku = $1 AND active = TRUE\n  FOR UPDATE\n),\nstock_actual AS (\n  SELECT COALESCE(SUM(\n    CASE\n      WHEN sm.movement_type = 'entrada' THEN sm.quantity\n      WHEN sm.movement_type = 'salida' THEN -sm.quantity\n      ELSE 0\n    END\n  ), 0) AS cantidad\n  FROM producto p\n  LEFT JOIN stock_movements sm ON sm.product_id = p.product_id\n),\ndecision AS (\n  SELECT p.product_id, p.name, p.minimum_stock, sa.cantidad AS stock_antes,\n    CASE\n      WHEN p.product_id IS NULL THEN 'producto_no_encontrado'\n      WHEN $2 = 'salida' AND sa.cantidad < $3::numeric THEN 'stock_insuficiente'\n      ELSE 'registrado'\n    END AS resultado\n  FROM (SELECT 1) AS base\n  LEFT JOIN producto p ON TRUE\n  CROSS JOIN stock_actual sa\n),\ninsertado AS (\n  INSERT INTO stock_movements (product_id, movement_type, quantity, unit_cost, reference, notes)\n  SELECT product_id, $2, $3::numeric, $4::numeric, NULLIF($5, ''), NULLIF($6, '')\n  FROM decision\n  WHERE resultado = 'registrado'\n  RETURNING movement_id\n)\nSELECT d.resultado, $1::text AS sku, d.name AS product_name,\n  $2::text AS movement_type, $3::numeric AS quantity,\n  d.stock_antes, d.minimum_stock,\n  CASE\n    WHEN d.resultado = 'registrado' AND $2 = 'entrada' THEN d.stock_antes + $3::numeric\n    WHEN d.resultado = 'registrado' AND $2 = 'salida' THEN d.stock_antes - $3::numeric\n    ELSE d.stock_antes\n  END AS stock_despues,\n  (SELECT movement_id FROM insertado) AS movement_id\n  FROM decision d;",
+        "options": {
+          "queryReplacement": "={{ [$json.sku, $json.movement_type, $json.quantity, $json.unit_cost, $json.reference, $json.notes] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        96,
+        0
+      ],
+      "id": "0b519729-72c0-4bab-a25e-ed2b3097194c",
+      "name": "Execute a SQL query",
+      "credentials": {
+        "postgres": {
+          "id": "fGg6nva36zfPvKn7",
+          "name": "Postgres account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "completion",
+        "completionTitle": "Resultado del movimiento",
+        "completionMessage": "={{ $json.resultado === 'registrado' ? 'Movimiento registrado: ' + $json.movement_type + ' de ' + $json.quantity + ' unidad(es) para ' + $json.product_name + ' (' + $json.sku + '). Stock actual: ' + $json.stock_despues + '.' : $json.resultado === 'stock_insuficiente' ? 'No se registró la salida. Stock disponible: ' + $json.stock_antes + '; cantidad solicitada: ' + $json.quantity + '.' : 'No se encontró un producto activo con SKU ' + $json.sku + '. No se registró el movimiento.' }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.form",
+      "typeVersion": 2.5,
+      "position": [
+        304,
+        0
+      ],
+      "id": "cc2f4ce3-0f00-477d-b208-d653b5587237",
+      "name": "Form",
+      "webhookId": "23c1125d-eaca-4fcc-9f4b-4f81e56a58ed"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "deecf58e-303e-4694-849c-dad35657f494",
+              "leftValue": "={{ ($json.resultado === 'registrado' && ((($json.movement_type === 'salida') && Number($json.stock_antes) > Number($json.minimum_stock) && Number($json.stock_despues) <= Number($json.minimum_stock)) || (($json.movement_type === 'entrada') && Number($json.stock_antes) <= Number($json.minimum_stock) && Number($json.stock_despues) > Number($json.minimum_stock)))) ? 'alerta' : 'sin_alerta' }}",
+              "rightValue": "alerta",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        304,
+        192
+      ],
+      "id": "997035c9-7200-4df8-a3d7-57c33e8baa9e",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "text": "={{ $json.movement_type === 'salida' ? '⚠️ STOCK BAJO\\n' + $json.product_name + ' (' + $json.sku + ') quedó en ' + $json.stock_despues + ' unidades; mínimo: ' + $json.minimum_stock + '.' : '✅ STOCK REPUESTO\\n' + $json.product_name + ' (' + $json.sku + ') volvió a ' + $json.stock_despues + ' unidades, por encima del mínimo (' + $json.minimum_stock + ').' }}",
+        "additionalFields": {}
+      },
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        544,
+        176
+      ],
+      "id": "31d7ef48-1006-4ccf-8939-7c9ba0fe128c",
+      "name": "Send a text message",
+      "webhookId": "b9c94ba0-2115-4c1c-8321-6e492117e7ad",
+      "credentials": {},
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "On form submission": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Execute a SQL query": {
+      "main": [
+        [
+          {
+            "node": "Form",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Send a text message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "5ad6356853935a6a9980c0d8e5f5076781ba93ca43fb6951beadfa18ec64f871"
+  }
+}

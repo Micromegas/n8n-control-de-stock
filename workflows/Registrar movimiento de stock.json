@@ -1,0 +1,93 @@
+{
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "movimiento-stock",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.2,
+      "position": [
+        -512,
+        -48
+      ],
+      "id": "3b77e827-33d6-4242-b46d-9caaa3e3cf58",
+      "name": "Webhook",
+      "webhookId": "3ec0461a-b3bb-4cec-93e3-39ed0e1182ed",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "UMFayp7qEVw17BIg",
+          "name": "Header Auth account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const entrada = $input.first().json.body ?? $input.first().json;\n\nconst sku = String(entrada.sku ?? \"\").trim();\nconst tipo = String(entrada.movement_type ?? \"\").trim().toLowerCase();\nconst cantidad = Number(entrada.quantity);\n\nconst costo =\n  entrada.unit_cost === undefined || entrada.unit_cost === null || entrada.unit_cost === \"\"\n    ? null\n    : Number(entrada.unit_cost);\n\nif (!sku) throw new Error(\"Falta el SKU del producto.\");\nif (![\"entrada\", \"salida\"].includes(tipo)) {\n  throw new Error(\"movement_type debe ser 'entrada' o 'salida'.\");\n}\nif (!Number.isFinite(cantidad) || cantidad <= 0) {\n  throw new Error(\"quantity debe ser un número mayor que cero.\");\n}\nif (costo !== null && (!Number.isFinite(costo) || costo < 0)) {\n  throw new Error(\"unit_cost debe ser cero o un número positivo.\");\n}\n\nreturn [{\n  json: {\n    sku,\n    movement_type: tipo,\n    quantity: cantidad,\n    unit_cost: costo,\n    reference: String(entrada.reference ?? \"\").trim(),\n    notes: String(entrada.notes ?? \"\").trim()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -288,
+        -48
+      ],
+      "id": "8f40d822-7eee-4758-b3b1-a71763c836f8",
+      "name": "Code in JavaScript"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "WITH producto AS (\n    SELECT product_id\n    FROM products\n    WHERE sku = $1 AND active = TRUE\n),\nnuevo_movimiento AS (\n    INSERT INTO stock_movements (\n        product_id,\n        movement_type,\n        quantity,\n        unit_cost,\n        reference,\n        notes\n    )\n    SELECT\n        product_id,\n        $2,\n        $3,\n        $4,\n        NULLIF($5, ''),\n        NULLIF($6, '')\n    FROM producto\n    RETURNING movement_id, product_id, movement_type, quantity, reference, moved_at\n)\nSELECT\n    EXISTS (SELECT 1 FROM producto) AS producto_encontrado,\n    (SELECT row_to_json(nuevo_movimiento) FROM nuevo_movimiento) AS movimiento;",
+        "options": {
+          "queryReplacement": "={{ [ $json.sku, $json.movement_type, $json.quantity, $json.unit_cost, $json.reference, $json.notes ] }}"
+        }
+      },
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.8,
+      "position": [
+        -64,
+        -48
+      ],
+      "id": "cd5af0e7-d516-4ecd-8627-5dc2a085b5a7",
+      "name": "Execute a SQL query",
+      "credentials": {
+        "postgres": {
+          "id": "fGg6nva36zfPvKn7",
+          "name": "Postgres account"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Execute a SQL query",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "5ad6356853935a6a9980c0d8e5f5076781ba93ca43fb6951beadfa18ec64f871"
+  }
+}
