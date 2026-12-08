@@ -76,6 +76,10 @@ Los flujos exportados como JSON están en `workflows/` y se pueden importar en o
 - La clave del webhook se envía como `x-stock-key`; usá una clave propia en tu instancia.
 - Este Compose está pensado para un laboratorio local. No expongas los servicios directamente a Internet.
 
+## Licencia
+
+Distribuido bajo la licencia MIT. Consultá el archivo `LICENSE` para ver los términos.
+
 ## Detener los servicios
 
 Detener los contenedores y conservar los datos:
